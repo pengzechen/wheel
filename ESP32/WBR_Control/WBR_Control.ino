@@ -38,6 +38,10 @@
 #include "Logger.h"
 #include "Timer.h"
 
+#if USE_WIFI_CONTROL
+#include <WiFi.h>
+#endif
+
 
 // 初始化属性、接收器和控制器
 const Properties properties = createDefaultProperties();
@@ -55,6 +59,10 @@ EKF Estimator(Pol);
 // CompenFilter Estimator(properties);
 
 Logger WIFI_Logger(ssid, password);
+#if USE_WIFI_CONTROL
+WiFiServer control_server(80);
+bool control_server_started = false;
+#endif
 
 Eigen::Matrix<float, 4, 1> x = Eigen::Matrix<float, 4, 1>::Zero();
 Eigen::Matrix<float, 4, 1> x_d = Eigen::Matrix<float, 4, 1>::Zero();
@@ -81,6 +89,7 @@ String serial_command;
 
 void serialPrintStates();
 void printDiagnosticSnapshot(bool refresh_measurements);
+void updateWiFiControl();
 
 void printSerialControlHelp() {
   Serial0.println("Commands: run, stop, reset, h <0.07..0.20>, v <-1..1>, yaw <-1..1>");
@@ -148,15 +157,131 @@ void updateSerialControl() {
   while (Serial0.available()) {
     const char ch = static_cast<char>(Serial0.read());
     if (ch == '\r' || ch == '\n') {
+      Serial0.println();
       handleSerialControlCommand(serial_command);
       serial_command = "";
     } else if (ch == '\b' || ch == 0x7F) {
-      if (!serial_command.isEmpty()) serial_command.remove(serial_command.length() - 1);
+      if (!serial_command.isEmpty()) {
+        serial_command.remove(serial_command.length() - 1);
+        Serial0.print("\b \b");
+      }
     } else if (isPrintable(ch)) {
       serial_command += ch;
+      Serial0.write(ch);
     }
   }
 }
+
+#if USE_WIFI_CONTROL
+String urlDecode(String text) {
+  text.replace('+', ' ');
+  String decoded;
+  decoded.reserve(text.length());
+  for (size_t i = 0; i < text.length(); ++i) {
+    if (text[i] == '%' && i + 2 < text.length() &&
+        isxdigit(text[i + 1]) && isxdigit(text[i + 2])) {
+      char hex[] = {text[i + 1], text[i + 2], '\0'};
+      decoded += static_cast<char>(strtoul(hex, nullptr, 16));
+      i += 2;
+    } else {
+      decoded += text[i];
+    }
+  }
+  return decoded;
+}
+
+void sendControlHttpResponse(WiFiClient& client, const char* status,
+                             const String& body) {
+  client.printf("HTTP/1.1 %s\r\n", status);
+  client.println("Content-Type: text/plain; charset=utf-8");
+  client.println("Connection: close");
+  client.println();
+  client.print(body);
+}
+
+void beginWiFiControl() {
+  WiFi.mode(WIFI_STA);
+  WiFi.begin(ssid, password);
+  Serial0.print("[WIFI] Connecting to ");
+  Serial0.println(ssid);
+  const uint32_t start_ms = millis();
+  while (WiFi.status() != WL_CONNECTED && millis() - start_ms < 10000) {
+    delay(250);
+    Serial0.print('.');
+  }
+  Serial0.println();
+  if (WiFi.status() == WL_CONNECTED) {
+    control_server.begin();
+    control_server_started = true;
+    Serial0.print("[WIFI] Control server: http://");
+    Serial0.println(WiFi.localIP());
+  } else {
+    Serial0.println("[WIFI] Connect failed; will retry in loop");
+  }
+}
+
+void updateWiFiControl() {
+  static uint32_t last_wifi_retry_ms = 0;
+  if (WiFi.status() != WL_CONNECTED) {
+    if (millis() - last_wifi_retry_ms >= 10000) {
+      last_wifi_retry_ms = millis();
+      Serial0.println("[WIFI] Reconnecting...");
+      WiFi.disconnect();
+      WiFi.begin(ssid, password);
+    }
+    return;
+  }
+
+  if (!control_server_started) {
+    control_server.begin();
+    control_server_started = true;
+    Serial0.print("[WIFI] Control server: http://");
+    Serial0.println(WiFi.localIP());
+  }
+
+  WiFiClient client = control_server.accept();
+  if (!client) return;
+
+  client.setTimeout(50);
+  String request = client.readStringUntil('\r');
+  while (client.available()) client.read();
+
+  const int first_space = request.indexOf(' ');
+  const int second_space = request.indexOf(' ', first_space + 1);
+  if (first_space < 0 || second_space < 0) {
+    sendControlHttpResponse(client, "400 Bad Request", "bad request\n");
+    client.stop();
+    return;
+  }
+
+  String path = request.substring(first_space + 1, second_space);
+  String command;
+  if (path == "/" || path == "/status") {
+    command = "status";
+  } else if (path.startsWith("/cmd?c=")) {
+    command = urlDecode(path.substring(7));
+  } else if (path.startsWith("/cmd/")) {
+    command = urlDecode(path.substring(5));
+    command.replace('/', ' ');
+  } else {
+    sendControlHttpResponse(client, "404 Not Found",
+                            "use /cmd?c=run, /cmd?c=stop, /cmd?c=h%200.12, /cmd?c=v%200.2, /cmd?c=yaw%200.1, /status\n");
+    client.stop();
+    return;
+  }
+
+  handleSerialControlCommand(command);
+  String body = "ok cmd=" + command + "\n";
+  body += "run=" + String(serial_run_enabled ? "ON" : "OFF") +
+          " compute_only=" + String(compute_only_enabled ? "ON" : "OFF") +
+          " h=" + String(h_d, 3) + " v=" + String(v_d, 3) +
+          " yaw=" + String(dpsi_d, 3) + "\n";
+  sendControlHttpResponse(client, "200 OK", body);
+  client.stop();
+}
+#else
+void updateWiFiControl() {}
+#endif
 
 void printDiagnosticSnapshot(bool refresh_measurements) {
   if (refresh_measurements) {
@@ -197,7 +322,7 @@ void printDiagnosticSnapshot(bool refresh_measurements) {
 // ==============================================================================
 void setup() {
   // 串行通信、接收器、HR控制器初始化
-  Serial0.begin(115200);              // FTDI/UART0 command and status port
+  Serial0.begin(SERIAL_BAUDRATE, SERIAL_8N1, DEBUG_SERIAL_RX_PIN, DEBUG_SERIAL_TX_PIN);
   if (USE_SBUS_RECEIVER) receiver.begin();
   if (!HR_controller.begin()) {
     Serial.println("[ERROR] Failed to initialize LU9685 I2C bus");
@@ -210,6 +335,10 @@ void setup() {
 
   motor1Serial.begin(MOTOR_BAUDRATE, SERIAL_8N1, MOTOR1_RX_PIN, MOTOR1_TX_PIN);
   motor2Serial.begin(MOTOR_BAUDRATE, SERIAL_8N1, MOTOR2_RX_PIN, MOTOR2_TX_PIN);
+
+#if USE_WIFI_CONTROL
+  beginWiFiControl();
+#endif
 
   // WIFI连接
   if (USE_WIFI_LOGGER) WIFI_Logger.begin();
@@ -288,6 +417,7 @@ void setup() {
 // ==============================================================================
 void loop() {
   updateSerialControl();
+  updateWiFiControl();
 
   if (diagnostic_output_enabled && millis() - last_diagnostic_ms >= 1000) {
     last_diagnostic_ms = millis();

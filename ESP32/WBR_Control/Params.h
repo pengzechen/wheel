@@ -22,6 +22,7 @@
 
 #define USE_SBUS_RECEIVER 0  // GPIO15/Serial2 is currently used by motor 2
 #define USE_WIFI_LOGGER 0     // Serial-control bring-up: do not block on Wi-Fi
+#define USE_WIFI_CONTROL 1
 #define SBUS_RX_PIN 15       // Update before enabling SBUS
 
 #define RS485_DE_RE 1  // Only used by non-automatic-direction transceivers
@@ -30,6 +31,9 @@
 #define MOTOR2_RX_PIN 16
 #define MOTOR2_TX_PIN 15
 #define MOTOR_BAUDRATE 115200
+
+#define DEBUG_SERIAL_RX_PIN 44
+#define DEBUG_SERIAL_TX_PIN 43
 
 #define SDA_PIN 10  // SDA MPU6050 pin
 #define SCL_PIN 11  // SCL MPU6050 pin
@@ -56,8 +60,8 @@ const float MAX_TORQUE = 0.75f;  // 最大扭矩指令
 // const char* ssid = "Woodaengtang";       // 热点名称
 //const char* 密码 = "jonghyun1234";  // 热点密码
 
-const char* ssid = "OSB";           // 热点名称
-const char* password = "12345678";  // 热点密码
+const char* ssid = "pzcgt6";           // 热点名称
+const char* password = "pzc123456";    // 热点密码
 
 const float dt = 0.008;  // sampling time
 // const float dt = 0.007;  // sampling time
