@@ -1,72 +1,40 @@
 ~/.platformio/penv/bin/platformio device monitor \
   -p /dev/ttyUSB0 -b 115200
 
-x向上
-=== MPU6050 1000-sample calibration result ===
-Average accel raw: X=16859.85 Y=537.45 Z=1515.62
-Average accel [g]: X=+1.029044 Y=+0.032803 Z=+0.092506
-Accel bias raw (level, Z vertical): X=16859.85 Y=537.45 Z=-14868.38
-Gyro bias raw: X=-92.05 Y=184.26 Z=26.65
-Gyro bias [deg/s]: X=-0.702672 Y=+1.406588 Z=+0.203443
-Average temperature: 29.21 C | failed reads: 0
+当前正常控制程序使用 `Serial0`，波特率 `115200`，命令如下：
 
--x向上
-=== MPU6050 1000-sample calibration result ===
-Average accel raw: X=-15864.38 Y=31.55 Z=1180.55
-Average accel [g]: X=-0.968285 Y=+0.001926 Z=+0.072055
-Accel bias raw (level, Z vertical): X=-15864.38 Y=31.55 Z=-15203.45
-Gyro bias raw: X=-93.97 Y=186.50 Z=16.46
-Gyro bias [deg/s]: X=-0.717321 Y=+1.423679 Z=+0.125626
-Average temperature: 29.55 C | failed reads: 0
+| 命令 | 功能 |
+|---|---|
+| `run` | 启动平衡控制并输出电机扭矩 |
+| `stop` | 停止控制，左右轮扭矩清零 |
+| `reset` | 重置控制器和状态估计 |
+| `control on` | 仅运行计算，不向电机输出扭矩 |
+| `control off` | 关闭仅计算模式 |
+| `h 0.15` | 设置腿高，范围 `0.07～0.20 m` |
+| `v 0.2` | 设置前进速度，范围 `-1～+1 m/s` |
+| `v 0` | 停止前后运动指令 |
+| `yaw 0.3` | 设置转向角速度，范围 `-1～+1 rad/s` |
+| `yaw 0` | 取消转向 |
+| `left` | 左转，设为 `+0.5 rad/s` |
+| `right` | 右转，设为 `-0.5 rad/s` |
+| `straight` | 取消转向，恢复直行 |
+| `trim 2.5` | 设置平衡角补偿，单位为度，范围 `-10～+10°` |
+| `trim+` | 平衡角补偿增加 `0.1°` |
+| `trim-` | 平衡角补偿减少 `0.1°` |
+| `status` | 查看运行模式、腿高、速度、转向和 trim |
+| `diag` | 输出一次诊断数据 |
+| `diag on` | 每秒输出一次诊断数据 |
+| `diag off` | 关闭连续诊断输出 |
+| `help` | 显示命令帮助 |
+| `?` | 等同于 `help` |
 
-y向上
-=== MPU6050 1000-sample calibration result ===
-Average accel raw: X=42.99 Y=16459.97 Z=-1436.36
-Average accel [g]: X=+0.002624 Y=+1.004637 Z=-0.087668
-Accel bias raw (level, Z vertical): X=42.99 Y=16459.97 Z=14947.64
-Gyro bias raw: X=-69.34 Y=175.46 Z=-14.61
-Gyro bias [deg/s]: X=-0.529336 Y=+1.339405 Z=-0.111511
-Average temperature: 30.80 C | failed reads: 0
+注意：
 
-y向下
-=== MPU6050 1000-sample calibration result ===
-Average accel raw: X=759.72 Y=-16305.59 Z=1051.03
-Average accel [g]: X=+0.046369 Y=-0.995214 Z=+0.064150
-Accel bias raw (level, Z vertical): X=759.72 Y=-16305.59 Z=-15332.97
-Gyro bias raw: X=-105.44 Y=192.14 Z=58.24
-Gyro bias [deg/s]: X=-0.804855 Y=+1.466733 Z=+0.444618
-Average temperature: 31.91 C | failed reads: 0
+- `run` 后电机会立即参与平衡，调试时应先架住车体。
+- `stop` 会同时把速度和转向目标清零。
+- 超出范围的数值会自动限制到允许范围。
+- 命令输入完成后需要发送回车或换行。
 
-z向上
-=== MPU6050 1000-sample calibration result ===
-Average accel raw: X=327.95 Y=190.55 Z=17546.20
-Average accel [g]: X=+0.020016 Y=+0.011630 Z=+1.070935
-Accel bias raw (level, Z vertical): X=327.95 Y=190.55 Z=1162.20
-Gyro bias raw: X=-115.18 Y=201.35 Z=28.35
-Gyro bias [deg/s]: X=-0.879237 Y=+1.537053 Z=+0.216412
-Average temperature: 32.41 C | failed reads: 0
-
-z向下
-=== MPU6050 1000-sample calibration result ===
-Average accel raw: X=370.21 Y=107.11 Z=-15919.67
-Average accel [g]: X=+0.022596 Y=+0.006537 Z=-0.971660
-Accel bias raw (level, Z vertical): X=370.21 Y=107.11 Z=464.33
-Gyro bias raw: X=-108.89 Y=174.04 Z=-95.13
-Gyro bias [deg/s]: X=-0.831221 Y=+1.328557 Z=-0.726214
-Average temperature: 31.92 C | failed reads: 0
-
-
-{-97.478f, 185.625f, 3.327f}
-
-// deg/s
-{-0.744109f, 1.416985f, 0.025394f}
-
-// rad/s
-Eigen::Vector3f gyro_bias{
-  -0.0129872f,
-   0.0247310f,
-   0.0004432f
-};
 
 io       MPU、左右轮通信是否成功
 acc      三轴加速度和模长
