@@ -172,7 +172,11 @@ public:
     f(0) = x(1);
     f.segment<3>(1) = M_inv * (-nle + B * u);
     x_pred = x + f * dt;
+    // 原实现把连续时间状态雅可比 fx 直接当作离散转移矩阵：
     F_mat = fx;
+    // 状态预测使用前向欧拉 x(k+1)=x(k)+f(x,u)*dt，因此与之一致的
+    // 离散误差状态转移雅可比为 F(k)=I+fx*dt。
+    // F_mat = Eigen::Matrix<float, 4, 4>::Identity() + fx * dt;
   }
 
   void calculate_com_and_inertia();

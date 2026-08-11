@@ -4,6 +4,9 @@
 #ifndef WHEEL_MOTOR_STANDALONE_TEST
 #define WHEEL_MOTOR_STANDALONE_TEST 0
 #endif
+#ifndef WHEEL_DEADZONE_STANDALONE_TEST
+#define WHEEL_DEADZONE_STANDALONE_TEST 0
+#endif
 #ifndef WHEEL_MOTOR_SOURCE_HARDWARE_TEST
 #define WHEEL_MOTOR_SOURCE_HARDWARE_TEST 0
 #endif
@@ -16,6 +19,8 @@
 
 #if MPU6050_STANDALONE_TEST
 #include "testmpu.h"
+#elif WHEEL_DEADZONE_STANDALONE_TEST
+#include "testdeath.h"
 #elif WHEEL_MOTOR_SOURCE_HARDWARE_TEST
 #include "testMG0.h"
 #elif HIP_SERVO_MPU6050_COMBINED_TEST
@@ -69,6 +74,9 @@ Timer sampling_timer(Timer::TimerType::Millis);
 Timer temp_timer(Timer::TimerType::Millis);
 float h_d = HEIGHT_MAX, phi_d = 0;
 float v_d = 0, dpsi_d = 0;
+float theta_trim = 0.0f;  // Adjustable equilibrium-angle trim (rad).
+constexpr float THETA_TRIM_LIMIT_DEG = 10.0f;
+constexpr float DEFAULT_TURN_RATE = 0.5f;  // rad/s
 bool serial_run_enabled = false;
 bool compute_only_enabled = false;
 bool serial_reset_requested = false;
@@ -84,6 +92,8 @@ void printDiagnosticSnapshot(bool refresh_measurements);
 
 void printSerialControlHelp() {
   Serial0.println("Commands: run, stop, reset, h <0.07..0.20>, v <-1..1>, yaw <-1..1>");
+  Serial0.println("          left, right, straight");
+  Serial0.println("          trim <-10..10 deg>, trim+ [0.1 deg], trim- [0.1 deg]");
   Serial0.println("          status, diag, diag on/off, control on/off, help");
 }
 
@@ -104,6 +114,15 @@ void handleSerialControlCommand(String command) {
     Serial0.println("[CONTROL] STOP: wheel torque is zero");
   } else if (command.equalsIgnoreCase("reset")) {
     serial_reset_requested = true;
+  } else if (command.equalsIgnoreCase("left")) {
+    dpsi_d = constrain(DEFAULT_TURN_RATE, -YAW_MAX, YAW_MAX);
+    Serial0.printf("[CONTROL] turn LEFT: yaw rate=%+.3f rad/s\n", dpsi_d);
+  } else if (command.equalsIgnoreCase("right")) {
+    dpsi_d = constrain(-DEFAULT_TURN_RATE, -YAW_MAX, YAW_MAX);
+    Serial0.printf("[CONTROL] turn RIGHT: yaw rate=%+.3f rad/s\n", dpsi_d);
+  } else if (command.equalsIgnoreCase("straight")) {
+    dpsi_d = 0.0f;
+    Serial0.println("[CONTROL] steering centered: yaw rate=0.000 rad/s");
   } else if (command.equalsIgnoreCase("control on")) {
     serial_run_enabled = false;
     compute_only_enabled = true;
@@ -122,9 +141,10 @@ void handleSerialControlCommand(String command) {
     diagnostic_output_enabled = false;
     Serial0.println("[DIAG] continuous output OFF");
   } else if (command.equalsIgnoreCase("status")) {
-    Serial0.printf("run=%s compute_only=%s h=%.3f m v=%.3f m/s yaw=%.3f rad/s\n",
+    Serial0.printf("run=%s compute_only=%s h=%.3f m v=%.3f m/s yaw=%.3f rad/s trim=%+.2f deg\n",
                    serial_run_enabled ? "ON" : "OFF",
-                   compute_only_enabled ? "ON" : "OFF", h_d, v_d, dpsi_d);
+                   compute_only_enabled ? "ON" : "OFF", h_d, v_d, dpsi_d,
+                   theta_trim * 180.0f / M_PI);
   } else if (command.equalsIgnoreCase("help") || command == "?") {
     printSerialControlHelp();
   } else {
@@ -138,6 +158,24 @@ void handleSerialControlCommand(String command) {
     } else if (sscanf(command.c_str(), "yaw %f", &value) == 1) {
       dpsi_d = constrain(value, -YAW_MAX, YAW_MAX);
       Serial0.printf("[CONTROL] yaw rate=%.3f rad/s\n", dpsi_d);
+    } else if (sscanf(command.c_str(), "trim %f", &value) == 1) {
+      value = constrain(value, -THETA_TRIM_LIMIT_DEG,
+                        THETA_TRIM_LIMIT_DEG);
+      theta_trim = value * M_PI / 180.0f;
+      Serial0.printf("[CONTROL] theta trim=%+.2f deg (%+.5f rad)\n",
+                     value, theta_trim);
+    } else if (command.equalsIgnoreCase("trim+")) {
+      theta_trim = constrain(theta_trim + 0.1f * M_PI / 180.0f,
+                             -THETA_TRIM_LIMIT_DEG * M_PI / 180.0f,
+                             THETA_TRIM_LIMIT_DEG * M_PI / 180.0f);
+      Serial0.printf("[CONTROL] theta trim=%+.2f deg\n",
+                     theta_trim * 180.0f / M_PI);
+    } else if (command.equalsIgnoreCase("trim-")) {
+      theta_trim = constrain(theta_trim - 0.1f * M_PI / 180.0f,
+                             -THETA_TRIM_LIMIT_DEG * M_PI / 180.0f,
+                             THETA_TRIM_LIMIT_DEG * M_PI / 180.0f);
+      Serial0.printf("[CONTROL] theta trim=%+.2f deg\n",
+                     theta_trim * 180.0f / M_PI);
     } else {
       Serial0.println("[ERROR] Unknown command; enter help to list commands");
     }
@@ -168,23 +206,24 @@ void printDiagnosticSnapshot(bool refresh_measurements) {
     VYB_controller.getMotorCurrentMeasurement(iq_vec);
   }
 
-  const float acc_norm = z.segment<3>(0).norm();
+  // const float acc_norm = z.segment<3>(0).norm();  // 精简 diag：不再输出 acc
   const bool rw_saturated = fabsf(u(0)) >= MAX_TORQUE - 0.001f;
   const bool lw_saturated = fabsf(u(1)) >= MAX_TORQUE - 0.001f;
   Serial0.printf("DIAG io imu=%s rw=%s lw=%s\n",
                  imu_read_ok ? "OK" : "FAIL",
                  motor_rw_read_ok ? "OK" : "FAIL",
                  motor_lw_read_ok ? "OK" : "FAIL");
-  Serial0.printf("DIAG acc[m/s2] x=%+.3f y=%+.3f z=%+.3f norm=%.3f\n",
-                 z(0), z(1), z(2), acc_norm);
-  Serial0.printf("DIAG gyro[rad/s] x=%+.4f y=%+.4f z=%+.4f\n",
-                 z(3), z(4), z(5));
+  // Serial0.printf("DIAG acc[m/s2] x=%+.3f y=%+.3f z=%+.3f norm=%.3f\n",
+  //                z(0), z(1), z(2), acc_norm);
+  // Serial0.printf("DIAG gyro[rad/s] x=%+.4f y=%+.4f z=%+.4f\n",
+  //                z(3), z(4), z(5));
   Serial0.printf("DIAG wheel[rad/s] rw=%+.3f lw=%+.3f current[A] rw=%+.3f lw=%+.3f\n",
                  z(6), z(7), iq_vec(0), iq_vec(1));
   Serial0.printf("DIAG ekf theta=%+.4f theta_dot=%+.4f v=%+.3f yaw=%+.3f\n",
                  x(0), x(1), x(2), x(3));
-  Serial0.printf("DIAG target theta=%+.4f v=%+.3f yaw=%+.3f\n",
-                 x_d(0), x_d(2), x_d(3));
+  Serial0.printf("DIAG target theta=%+.4f trim=%+.4f rad (%+.2f deg) v=%+.3f yaw=%+.3f\n",
+                 x_d(0), theta_trim, theta_trim * 180.0f / M_PI,
+                 x_d(2), x_d(3));
   Serial0.printf("DIAG torque[Nm] rw=%+.4f%s lw=%+.4f%s mode=%s\n",
                  u(0), rw_saturated ? " SAT" : "",
                  u(1), lw_saturated ? " SAT" : "",
@@ -361,6 +400,7 @@ void loop() {
       Pol.setHR(h_d, phi_d);
       Pol.calculate_com_and_inertia();  // 这里theta_hips也是用逆运动学计算的。
       Pol.get_theta_eq(x_d(0));         // update desired pitch angle with equilibrium point
+      x_d(0) += theta_trim;
 
       //// compute VYB controller gain ////
       VYB_controller.computeGainK(h_d);
@@ -435,6 +475,7 @@ void loop() {
       Pol.setHR(h_d, phi_d);
       Pol.calculate_com_and_inertia();
       Pol.get_theta_eq(x_d(0));
+      x_d(0) += theta_trim;
 
       Pol.setState(x);
       Pol.setInput(u);

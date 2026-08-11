@@ -30,7 +30,19 @@ private:
 
   float saturation;  ///输出限幅
   Eigen::Matrix<float, 2, 1> saturation_vec;//限幅矩阵
-  const int RW_bias = 12;  ///死区补偿
+  const int RW_bias = 12;  ///原右轮死区补偿（保留供回退）
+
+  // 2026-08-10 架空实测的四向启动死区（电机原始转矩指令）
+  static constexpr float LW_DEADZONE_POS = 16.0f;
+  static constexpr float LW_DEADZONE_NEG = 16.0f;
+  static constexpr float RW_DEADZONE_POS = 17.0f;
+  static constexpr float RW_DEADZONE_NEG = 24.0f;
+
+  static float compensateDeadzone(float command, float positiveBias, float negativeBias) {
+    if (command > 0.0f) return command + positiveBias;
+    if (command < 0.0f) return command - negativeBias;
+    return 0.0f;
+  }
 
 public:
   float theta_d;
@@ -277,6 +289,10 @@ public:
     float u_RW = u(0) / RW_factor;
     float u_LW = u(1) / LW_factor;
 
+    // 四向实测死区补偿（保留供回退）。
+    // u_RW = compensateDeadzone(u_RW, RW_DEADZONE_POS, RW_DEADZONE_NEG);
+    // u_LW = compensateDeadzone(u_LW, LW_DEADZONE_POS, LW_DEADZONE_NEG);
+
     ServoRW.sendTorqueControlCommand(static_cast<int16_t>(u_RW));
     ServoLW.sendTorqueControlCommand(static_cast<int16_t>(u_LW));
   }
@@ -285,12 +301,16 @@ public:
     float u_RW = u_(0) / (iq_factor * torque_constant);
     float u_LW = u_(1) / (iq_factor * torque_constant);
 
-    // 调整右轮电机摩擦引起的扭矩问题。
+    // 原右轮统一±12补偿。
     if (u_RW < 0) {
       u_RW -= RW_bias;
     } else if (u_RW > 0) {
       u_RW += RW_bias;
     }
+
+    // 四向实测死区补偿（保留供回退）。
+    // u_RW = compensateDeadzone(u_RW, RW_DEADZONE_POS, RW_DEADZONE_NEG);
+    // u_LW = compensateDeadzone(u_LW, LW_DEADZONE_POS, LW_DEADZONE_NEG);
 
     ServoRW.sendTorqueControlCommand(static_cast<int16_t>(u_RW));
     ServoLW.sendTorqueControlCommand(static_cast<int16_t>(u_LW));
