@@ -199,6 +199,90 @@ void sendControlHttpResponse(WiFiClient& client, const char* status,
   client.print(body);
 }
 
+void sendHtmlResponse(WiFiClient& client, const char* html) {
+  client.println("HTTP/1.1 200 OK");
+  client.println("Content-Type: text/html; charset=utf-8");
+  client.println("Connection: close");
+  client.println();
+  client.print(html);
+}
+
+void sendJsonResponse(WiFiClient& client, const String& body) {
+  client.println("HTTP/1.1 200 OK");
+  client.println("Content-Type: application/json");
+  client.println("Cache-Control: no-store");
+  client.println("Connection: close");
+  client.println();
+  client.print(body);
+}
+
+String buildStatusJson() {
+  const float acc_norm = z.segment<3>(0).norm();
+  const bool rw_saturated = fabsf(u(0)) >= MAX_TORQUE - 0.001f;
+  const bool lw_saturated = fabsf(u(1)) >= MAX_TORQUE - 0.001f;
+  String body;
+  body.reserve(640);
+  body += "{";
+  body += "\"millis\":" + String(millis());
+  body += ",\"mode\":\"" + String(serial_run_enabled ? "RUN" :
+                                  (compute_only_enabled ? "COMPUTE_ONLY" : "STOP")) + "\"";
+  body += ",\"run\":" + String(serial_run_enabled ? "true" : "false");
+  body += ",\"compute_only\":" + String(compute_only_enabled ? "true" : "false");
+  body += ",\"io\":{";
+  body += "\"imu\":" + String(imu_read_ok ? "true" : "false");
+  body += ",\"rw\":" + String(motor_rw_read_ok ? "true" : "false");
+  body += ",\"lw\":" + String(motor_lw_read_ok ? "true" : "false") + "}";
+  body += ",\"target\":{";
+  body += "\"theta\":" + String(x_d(0), 6);
+  body += ",\"v\":" + String(v_d, 6);
+  body += ",\"yaw\":" + String(dpsi_d, 6);
+  body += ",\"h\":" + String(h_d, 6) + "}";
+  body += ",\"ekf\":{";
+  body += "\"theta\":" + String(x(0), 6);
+  body += ",\"theta_deg\":" + String(x(0) * 180.0f / M_PI, 3);
+  body += ",\"theta_dot\":" + String(x(1), 6);
+  body += ",\"v\":" + String(x(2), 6);
+  body += ",\"yaw\":" + String(x(3), 6) + "}";
+  body += ",\"imu\":{";
+  body += "\"acc_x\":" + String(z(0), 6);
+  body += ",\"acc_y\":" + String(z(1), 6);
+  body += ",\"acc_z\":" + String(z(2), 6);
+  body += ",\"acc_norm\":" + String(acc_norm, 6);
+  body += ",\"gyro_x\":" + String(z(3), 6);
+  body += ",\"gyro_y\":" + String(z(4), 6);
+  body += ",\"gyro_z\":" + String(z(5), 6) + "}";
+  body += ",\"wheel\":{";
+  body += "\"rw\":" + String(z(6), 6);
+  body += ",\"lw\":" + String(z(7), 6) + "}";
+  body += ",\"current\":{";
+  body += "\"rw\":" + String(iq_vec(0), 6);
+  body += ",\"lw\":" + String(iq_vec(1), 6) + "}";
+  body += ",\"torque\":{";
+  body += "\"rw\":" + String(u(0), 6);
+  body += ",\"lw\":" + String(u(1), 6);
+  body += ",\"rw_saturated\":" + String(rw_saturated ? "true" : "false");
+  body += ",\"lw_saturated\":" + String(lw_saturated ? "true" : "false") + "}";
+  body += "}";
+  return body;
+}
+
+const char DASHBOARD_HTML[] PROGMEM = R"HTML(
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>WBR Control</title><style>
+body{margin:0;background:#101318;color:#e7edf6;font-family:Arial,sans-serif}main{max-width:980px;margin:auto;padding:16px}h1{font-size:24px}.top{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.pill{padding:8px 12px;border-radius:99px;background:#252d3a}.run{background:#164b2f}.stop{background:#552222}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-top:12px}.card{background:#181e28;border:1px solid #2b3443;border-radius:12px;padding:12px}.label{color:#93a4ba;font-size:13px}.value{font-size:24px;margin-top:6px}.unit{font-size:13px;color:#93a4ba}.controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;margin:14px 0}.panel{background:#181e28;border:1px solid #2b3443;border-radius:12px;padding:12px}button{border:0;border-radius:10px;padding:10px 12px;margin:4px;background:#2d6cdf;color:white;font-weight:700}button.danger{background:#b83939}input{width:88px;background:#0f141c;color:#e7edf6;border:1px solid #3b4657;border-radius:8px;padding:8px}pre{white-space:pre-wrap;background:#0b0f15;border-radius:12px;padding:12px;color:#a7f3d0}.bad{color:#ff9b9b}.ok{color:#9bffbd}</style></head>
+<body><main><h1>WBR Control Dashboard</h1><div class="top"><span id="mode" class="pill">mode</span><span id="age" class="pill">-- ms</span><span id="io" class="pill">io</span></div>
+<section class="controls"><div class="panel"><button onclick="cmd('run')">RUN</button><button class="danger" onclick="cmd('stop')">STOP</button><button onclick="cmd('control on')">COMPUTE ONLY</button><button onclick="cmd('reset')">RESET</button></div><div class="panel">h <input id="h" type="number" step="0.01" value="0.12"><button onclick="cmd('h '+h.value)">set</button><br>v <input id="v" type="number" step="0.1" value="0"><button onclick="cmd('v '+v.value)">set</button><br>yaw <input id="yaw" type="number" step="0.1" value="0"><button onclick="cmd('yaw '+yaw.value)">set</button></div><div class="panel"><b>Keyboard</b><br>W/S forward/back, A/D turn<br>Space stop, Esc zero v/yaw<br>speed <input id="keyv" type="number" step="0.1" value="0.2"><br>yaw <input id="keyyaw" type="number" step="0.1" value="0.5"><div id="keys" class="pill">idle</div></div></section>
+<section class="grid" id="cards"></section><pre id="raw">loading...</pre></main><script>
+const fields=[['target.h','h','m'],['target.theta','target theta','rad'],['target.v','target v','m/s'],['target.yaw','target yaw','rad/s'],['ekf.theta_deg','theta','deg'],['ekf.theta_dot','theta dot','rad/s'],['ekf.v','v','m/s'],['ekf.yaw','yaw','rad/s'],['wheel.rw','wheel rw','rad/s'],['wheel.lw','wheel lw','rad/s'],['current.rw','current rw','A'],['current.lw','current lw','A'],['torque.rw','torque rw','Nm'],['torque.lw','torque lw','Nm'],['imu.acc_norm','acc norm','m/s2']];
+const get=(o,p)=>p.split('.').reduce((a,k)=>a&&a[k],o),fmt=v=>typeof v==='number'?v.toFixed(3):v,ok=v=>'<span class="'+(v?'ok':'bad')+'">'+(v?'OK':'FAIL')+'</span>';
+window.cmd=c=>fetch('/cmd?c='+encodeURIComponent(c)).then(update);window.update=()=>fetch('/api/status',{cache:'no-store'}).then(r=>r.json()).then(d=>{mode.textContent=d.mode;mode.className='pill '+(d.run?'run':'stop');age.textContent=d.millis+' ms';io.innerHTML='IMU '+ok(d.io.imu)+' RW '+ok(d.io.rw)+' LW '+ok(d.io.lw);cards.innerHTML=fields.map(f=>'<div class="card"><div class="label">'+f[1]+'</div><div class="value">'+fmt(get(d,f[0]))+'</div><div class="unit">'+f[2]+'</div></div>').join('');raw.textContent=JSON.stringify(d,null,2)}).catch(e=>{raw.textContent='offline: '+e});
+const down={w:0,a:0,s:0,d:0};let lastV=0,lastYaw=0;const num=(id,def)=>{let v=parseFloat(document.getElementById(id).value);return isNaN(v)?def:v};
+const drive=()=>{let vv=(down.w-down.s)*Math.abs(num('keyv',0.2)),yy=(down.d-down.a)*Math.abs(num('keyyaw',0.5));keys.textContent='W'+down.w+' A'+down.a+' S'+down.s+' D'+down.d+' | v '+vv.toFixed(2)+' yaw '+yy.toFixed(2);if(vv!==lastV){lastV=vv;fetch('/cmd?c='+encodeURIComponent('v '+vv))}if(yy!==lastYaw){lastYaw=yy;fetch('/cmd?c='+encodeURIComponent('yaw '+yy))}};
+addEventListener('keydown',e=>{if(['INPUT','TEXTAREA'].includes(document.activeElement.tagName))return;let k=e.key.toLowerCase();if(k===' '){e.preventDefault();cmd('stop');return}if(k==='escape'){down.w=down.a=down.s=down.d=0;drive();return}if(k in down&&!e.repeat){e.preventDefault();down[k]=1;drive()}});
+addEventListener('keyup',e=>{let k=e.key.toLowerCase();if(k in down){e.preventDefault();down[k]=0;drive()}});addEventListener('blur',()=>{down.w=down.a=down.s=down.d=0;drive()});setInterval(update,200);update();
+</script></body></html>
+)HTML";
+
 void beginWiFiControl() {
   WiFi.mode(WIFI_STA);
   WiFi.begin(ssid, password);
@@ -256,7 +340,15 @@ void updateWiFiControl() {
 
   String path = request.substring(first_space + 1, second_space);
   String command;
-  if (path == "/" || path == "/status") {
+  if (path == "/") {
+    sendHtmlResponse(client, DASHBOARD_HTML);
+    client.stop();
+    return;
+  } else if (path == "/api/status") {
+    sendJsonResponse(client, buildStatusJson());
+    client.stop();
+    return;
+  } else if (path == "/status") {
     command = "status";
   } else if (path.startsWith("/cmd?c=")) {
     command = urlDecode(path.substring(7));
