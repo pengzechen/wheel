@@ -64,7 +64,8 @@ public:
     // 仅发送一次 HTTP 标头
     client.println("HTTP/1.1 200 OK");
     client.println("Content-Type: text/csv");
-    client.println("Connection: keep-alive");  // 设置为保持连接
+    client.println("Cache-Control: no-store");
+    client.println("Connection: close");
     client.println();
 
     //准备缓冲区以立即传输数据
