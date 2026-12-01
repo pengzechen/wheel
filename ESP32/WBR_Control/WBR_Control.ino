@@ -100,6 +100,7 @@ void updateWiFiControl();
 void printSerialControlHelp() {
   Serial0.println("Commands: run, stop, reset, h <0.07..0.20>, v <-1..1>, yaw <-1..1>");
   Serial0.println("          trim <deg>, trim+, trim-   (pitch reference offset)");
+  Serial0.println("          vgain <x>                  (velocity feedback scale, default 1.0)");
   Serial0.println("          status, diag, diag on/off, control on/off, help");
 }
 
@@ -152,6 +153,9 @@ void handleSerialControlCommand(String command) {
     } else if (sscanf(command.c_str(), "v %f", &value) == 1) {
       v_d = constrain(value, -VEL_MAX, VEL_MAX);
       Serial0.printf("[CONTROL] velocity=%.3f m/s\n", v_d);
+    } else if (sscanf(command.c_str(), "vgain %f", &value) == 1) {
+      VYB_controller.vel_gain_scale = constrain(value, 0.0f, 10.0f);
+      Serial0.printf("[CONTROL] velocity gain x%.2f\n", VYB_controller.vel_gain_scale);
     } else if (sscanf(command.c_str(), "trim %f", &value) == 1) {
       theta_trim = constrain(value, -10.0f, 10.0f) * M_PI / 180.0f;
       Serial0.printf("[CONTROL] trim=%+.2f deg\n", theta_trim * 180.0f / M_PI);
@@ -219,6 +223,7 @@ void sendControlHttpResponse(WiFiClient& client, const char* status,
 void sendHtmlResponse(WiFiClient& client, const char* html) {
   client.println("HTTP/1.1 200 OK");
   client.println("Content-Type: text/html; charset=utf-8");
+  client.println("Cache-Control: no-store");   // always serve the current page
   client.println("Connection: close");
   client.println();
   client.print(html);
@@ -288,7 +293,7 @@ const char DASHBOARD_HTML[] PROGMEM = R"HTML(
 <title>WBR Control</title><style>
 body{margin:0;background:#101318;color:#e7edf6;font-family:Arial,sans-serif}main{max-width:980px;margin:auto;padding:16px}h1{font-size:24px}.top{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.pill{padding:8px 12px;border-radius:99px;background:#252d3a}.run{background:#164b2f}.stop{background:#552222}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-top:12px}.card{background:#181e28;border:1px solid #2b3443;border-radius:12px;padding:12px}.label{color:#93a4ba;font-size:13px}.value{font-size:24px;margin-top:6px}.unit{font-size:13px;color:#93a4ba}.controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;margin:14px 0}.panel{background:#181e28;border:1px solid #2b3443;border-radius:12px;padding:12px}button{border:0;border-radius:10px;padding:10px 12px;margin:4px;background:#2d6cdf;color:white;font-weight:700}button.danger{background:#b83939}input{width:88px;background:#0f141c;color:#e7edf6;border:1px solid #3b4657;border-radius:8px;padding:8px}pre{white-space:pre-wrap;background:#0b0f15;border-radius:12px;padding:12px;color:#a7f3d0}.bad{color:#ff9b9b}.ok{color:#9bffbd}</style></head>
 <body><main><h1>WBR Control Dashboard</h1><div class="top"><span id="mode" class="pill">mode</span><span id="age" class="pill">-- ms</span><span id="io" class="pill">io</span></div>
-<section class="controls"><div class="panel"><button onclick="cmd('run')">RUN</button><button class="danger" onclick="cmd('stop')">STOP</button><button onclick="cmd('control on')">COMPUTE ONLY</button><button onclick="cmd('reset')">RESET</button></div><div class="panel">h <input id="h" type="number" step="0.01" value="0.12"><button onclick="cmd('h '+h.value)">set</button><br>v <input id="v" type="number" step="0.1" value="0"><button onclick="cmd('v '+v.value)">set</button><br>yaw <input id="yaw" type="number" step="0.1" value="0"><button onclick="cmd('yaw '+yaw.value)">set</button></div><div class="panel"><b>Keyboard</b><br>W/S forward/back, A/D turn<br>Space stop, Esc zero v/yaw<br>speed <input id="keyv" type="number" step="0.1" value="0.2"><br>yaw <input id="keyyaw" type="number" step="0.1" value="0.5"><div id="keys" class="pill">idle</div></div></section>
+<section class="controls"><div class="panel"><button onclick="cmd('run')">RUN</button><button class="danger" onclick="cmd('stop')">STOP</button><button onclick="cmd('control on')">COMPUTE ONLY</button><button onclick="cmd('reset')">RESET</button></div><div class="panel">h <input id="h" type="number" step="0.005" value="0.0866"><button onclick="cmd('h '+h.value)">set</button><br>v <input id="v" type="number" step="0.1" value="0"><button onclick="cmd('v '+v.value)">set</button><br>yaw <input id="yaw" type="number" step="0.1" value="0"><button onclick="cmd('yaw '+yaw.value)">set</button></div><div class="panel"><b>Trim / Gain</b><br>trim <input id="trim" type="number" step="0.1" value="0"><button onclick="cmd('trim '+trim.value)">set</button><button onclick="cmd('trim+')">+0.1</button><button onclick="cmd('trim-')">-0.1</button><br>vgain <input id="vgain" type="number" step="0.5" value="1"><button onclick="cmd('vgain '+vgain.value)">set</button></div><div class="panel"><b>Keyboard</b><br>W/S forward/back, A/D turn<br>Space stop, Esc zero v/yaw<br>speed <input id="keyv" type="number" step="0.1" value="0.2"><br>yaw <input id="keyyaw" type="number" step="0.1" value="0.5"><div id="keys" class="pill">idle</div></div></section>
 <section class="grid" id="cards"></section><pre id="raw">loading...</pre></main><script>
 const fields=[['target.h','h','m'],['target.theta','target theta','rad'],['target.v','target v','m/s'],['target.yaw','target yaw','rad/s'],['ekf.theta_deg','theta','deg'],['ekf.theta_dot','theta dot','rad/s'],['ekf.v','v','m/s'],['ekf.yaw','yaw','rad/s'],['wheel.rw','wheel rw','rad/s'],['wheel.lw','wheel lw','rad/s'],['current.rw','current rw','A'],['current.lw','current lw','A'],['torque.rw','torque rw','Nm'],['torque.lw','torque lw','Nm'],['imu.acc_norm','acc norm','m/s2']];
 const get=(o,p)=>p.split('.').reduce((a,k)=>a&&a[k],o),fmt=v=>typeof v==='number'?v.toFixed(3):v,ok=v=>'<span class="'+(v?'ok':'bad')+'">'+(v?'OK':'FAIL')+'</span>';

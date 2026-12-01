@@ -34,6 +34,9 @@ private:
 
 public:
   float theta_d;
+  // Runtime scaling of the velocity feedback term. 1.0 = original LQR gain;
+  // raising it stiffens the velocity loop and reduces slow drift.
+  float vel_gain_scale = 1.0f;
   /**
    * @brief构造函数：VYBController初始化
    * @param ServoRW_ 右轮伺服对象引用
@@ -240,6 +243,9 @@ public:
     // x_d(0) = theta_d;
 
     u = K * (x_d - x);
+    if (vel_gain_scale != 1.0f) {
+      u += K.col(2) * ((vel_gain_scale - 1.0f) * (x_d(2) - x(2)));
+    }
 
     // // Input saturation
     // for (int j = 0; j < 2; j++) {
