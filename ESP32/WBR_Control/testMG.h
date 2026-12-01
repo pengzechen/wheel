@@ -36,7 +36,7 @@ uint32_t lastSpeedCommandMs = 0;
 int16_t motor1Command = 0;
 int16_t motor2Command = 0;
 bool manualMotorRunning = false;
-bool autoSpeedEnabled = true;
+bool autoSpeedEnabled = false;  // boot idle: press g for the automatic spin test
 
 struct MotorChannel {
   uint8_t id;
@@ -118,6 +118,37 @@ void printState(const MotorChannel& motor, const MotorState& state) {
       state.speedRaw / 10.0f, state.encoder);
 }
 
+// Send the read-state frame and dump every raw byte that comes back.
+// Empty dump  -> no electrical activity (power, A/B, GND, DE/RE, TX/RX swapped)
+// Garbage     -> bytes arrive but baud/frame do not match
+void dumpRaw(MotorChannel& motor, uint32_t waitUs = 30000) {
+  uint8_t frame[5] = {FRAME_HEAD, READ_STATE2_COMMAND, motor.id, 0, 0};
+  frame[4] = checksum(frame, 4);
+  clearRx(motor.serial);
+  motor.serial.write(frame, sizeof(frame));
+  motor.serial.flush();
+
+  const uint32_t start = micros();
+  uint8_t buffer[64];
+  size_t count = 0;
+  while (micros() - start < waitUs && count < sizeof(buffer)) {
+    if (motor.serial.available()) buffer[count++] = static_cast<uint8_t>(motor.serial.read());
+  }
+
+  TEST_SERIAL.printf("%s: tx 5 bytes, rx %u byte(s):",
+                     motor.name, static_cast<unsigned>(count));
+  for (size_t i = 0; i < count; ++i) TEST_SERIAL.printf(" %02X", buffer[i]);
+  if (count == 0) TEST_SERIAL.print(" (nothing - check motor power, A/B, GND, DE/RE)");
+  TEST_SERIAL.println();
+}
+
+void setMotorBaud(uint32_t baud) {
+  motor1Serial.begin(baud, SERIAL_8N1, MOTOR1_RX_PIN, MOTOR1_TX_PIN);
+  motor2Serial.begin(baud, SERIAL_8N1, MOTOR2_RX_PIN, MOTOR2_TX_PIN);
+  TEST_SERIAL.printf("Both motor UARTs set to %u baud, 8N1\n",
+                     static_cast<unsigned>(baud));
+}
+
 bool setTorque(MotorChannel& motor, int commandValue,
                bool printResult = true) {
   const int16_t command = static_cast<int16_t>(
@@ -187,6 +218,8 @@ void printHelp() {
   TEST_SERIAL.println("2 <value>       motor ID 2 torque, e.g. 2 20");
   TEST_SERIAL.println("b <v1> <v2>    both motor torques, e.g. b 20 -20");
   TEST_SERIAL.println("q               read both motor states");
+  TEST_SERIAL.println("d               dump raw RX bytes of both channels (hex)");
+  TEST_SERIAL.println("baud <rate>     re-init both UARTs, e.g. baud 460800");
   TEST_SERIAL.println("s               emergency stop");
   TEST_SERIAL.println("g               resume automatic slow rotation");
   TEST_SERIAL.println("h               show help");
@@ -201,6 +234,16 @@ void recordManualCommand() {
 void handleCommand(String line) {
   line.trim();
   if (line.isEmpty()) return;
+
+  if (line.startsWith("baud") || line.startsWith("BAUD")) {
+    int rate = 0;
+    if (sscanf(line.c_str(), "%*s %d", &rate) == 1 && rate >= 1200) {
+      setMotorBaud(static_cast<uint32_t>(rate));
+    } else {
+      TEST_SERIAL.println("Usage: baud 115200 | 460800 | 230400 | 921600 ...");
+    }
+    return;
+  }
 
   char operation = 0;
   int first = 0;
@@ -221,6 +264,9 @@ void handleCommand(String line) {
   } else if (operation == 'q' || operation == 'Q') {
     readState(motor1);
     readState(motor2);
+  } else if (operation == 'd' || operation == 'D') {
+    dumpRaw(motor1);
+    dumpRaw(motor2);
   } else if (operation == '1' && count >= 2) {
     setTorque(motor1, first);
     motor1Command = constrain(first, -MAX_TEST_COMMAND, MAX_TEST_COMMAND);
@@ -251,10 +297,7 @@ void setup() {
   delay(500);
   stopAll(false);
   printHelp();
-  TEST_SERIAL.println("Starting both motors at 160 deg/s. Enter s to stop.");
-  setSpeed(motor1, AUTO_TEST_SPEED);
-  setSpeed(motor2, AUTO_TEST_SPEED);
-  lastSpeedCommandMs = millis();
+  TEST_SERIAL.println("Motors idle at boot. Enter g for the 160 deg/s spin test, h for help.");
 }
 
 void loop() {

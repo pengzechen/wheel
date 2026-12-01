@@ -20,8 +20,10 @@ public:
   // 校准值
   // Eigen::Vector3f gyro_bias{ -0.1230688696f, -0.0304898514f,	0.01379522641f};    // (rad/s)
   // Eigen::Vector3f accel_bias{ 0.1981802f,	-0.333633411f,	-0.36471631818f};  // (m/s^2)
-  Eigen::Vector3f gyro_bias{-0.012987159f, 0.024731049f,
-                            0.000443216f};  // rad/s
+  // Measured on this robot, upright and still (1000 samples, 36 C):
+  // X=-0.142 Y=-2.255 Z=-12.318 deg/s
+  Eigen::Vector3f gyro_bias{-0.0024845f, -0.0393500f,
+                            -0.2150130f};  // rad/s
   Eigen::Vector3f accel_offset_raw{497.735f, 77.190f, 813.265f};
   Eigen::Vector3f accel_sensitivity{16362.115f, 16382.780f,
                                     16732.935f};  // raw/g

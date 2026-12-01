@@ -3,7 +3,12 @@
 
 /*
  * Ported from /home/fzg/桌面/esp32_lu9685_270/src/main.cpp.
- * ESP32-S3 -> LU9685-20CU -> 9imod 270-degree servos on channels 0 and 2.
+ * ESP32-S3 -> LU9685-20CU -> 9imod 270-degree servos on channels 1 and 2.
+ *
+ * Channel map, same as the main firmware (Params.h LH_SERVO_CHANNEL 1 /
+ * RH_SERVO_CHANNEL 2): CH1 = left hip, CH2 = right hip.
+ * Valid ranges from HRController.h: left 88..171 deg (centre 101),
+ * right 15..98 deg (centre 85).
  *
  * Wiring:
  *   GPIO8 -> SDA
@@ -22,8 +27,16 @@ constexpr int LU9685_SDA_PIN = 8;
 constexpr int LU9685_SCL_PIN = 9;
 constexpr uint32_t LU9685_I2C_CLOCK = 100000;
 constexpr uint8_t LU9685_I2C_ADDRESS = 0x00;
-constexpr uint8_t SERVO_CHANNELS[] = {0, 2};
+constexpr uint8_t SERVO_CHANNEL_LEFT = 1;
+constexpr uint8_t SERVO_CHANNEL_RIGHT = 2;
+constexpr uint8_t SERVO_CHANNELS[] = {SERVO_CHANNEL_LEFT, SERVO_CHANNEL_RIGHT};
 constexpr float SERVO_RANGE_DEG = 180.0f;
+
+const char* channelName(uint8_t channel) {
+  if (channel == SERVO_CHANNEL_LEFT) return "LEFT";
+  if (channel == SERVO_CHANNEL_RIGHT) return "RIGHT";
+  return "?";
+}
 
 bool resetLU9685() {
   Wire.beginTransmission(LU9685_I2C_ADDRESS);
@@ -54,13 +67,13 @@ bool setServoAngle(uint8_t channel, float physicalAngle) {
 
   if (!setLU9685Angle(channel, boardAngle)) {
     TEST_SERIAL.printf(
-        "I2C write failed on channel %u. Check SDA/SCL, power, GND, and address.\n",
-        channel);
+        "I2C write failed on CH%u (%s). Check SDA/SCL, power, GND, and address.\n",
+        channel, channelName(channel));
     return false;
   }
 
-  TEST_SERIAL.printf("Servo CH%u: %.1f deg -> LU9685 raw angle: %u\n",
-                     channel, physicalAngle, boardAngle);
+  TEST_SERIAL.printf("Servo CH%u (%s): %.1f deg -> LU9685 raw angle: %u\n",
+                     channel, channelName(channel), physicalAngle, boardAngle);
   return true;
 }
 
@@ -71,22 +84,22 @@ bool setAllServoAngles(float physicalAngle) {
   for (uint8_t channel : SERVO_CHANNELS) {
     if (!setLU9685Angle(channel, boardAngle)) {
       TEST_SERIAL.printf(
-          "I2C write failed on channel %u. Check SDA/SCL, power, GND, and address.\n",
-          channel);
+          "I2C write failed on CH%u (%s). Check SDA/SCL, power, GND, and address.\n",
+          channel, channelName(channel));
       return false;
     }
   }
 
-  TEST_SERIAL.printf("Servos CH0/CH2: %.1f deg -> LU9685 raw angle: %u\n",
+  TEST_SERIAL.printf("Both servos CH1/CH2 (left/right): %.1f deg -> raw angle: %u\n",
                      physicalAngle, boardAngle);
   return true;
 }
 
 void printHelp() {
   TEST_SERIAL.println("Commands:");
-  TEST_SERIAL.println("  <angle>         set channels 0 and 2, raw angle 0..180");
-  TEST_SERIAL.println("  <ch> <angle>    set one channel, ch 0 or 2, raw angle 0..180");
-  TEST_SERIAL.println("Examples: 135, 0 90, 2 180");
+  TEST_SERIAL.println("  <angle>         set both servos, raw angle 0..180");
+  TEST_SERIAL.println("  <ch> <angle>    set one servo, ch 1 (left) or 2 (right)");
+  TEST_SERIAL.println("Examples: 90, 1 101, 2 85");
 }
 
 void handleCommand(String text) {
@@ -126,8 +139,9 @@ void handleCommand(String text) {
   }
 
   const int channel = static_cast<int>(firstValue);
-  if ((channel != 0 && channel != 2) || firstValue != channel) {
-    TEST_SERIAL.println("Invalid channel. Use channel 0 or 2.");
+  if ((channel != SERVO_CHANNEL_RIGHT && channel != SERVO_CHANNEL_LEFT) ||
+      firstValue != channel) {
+    TEST_SERIAL.println("Invalid channel. Use 1 (left) or 2 (right).");
     return;
   }
 

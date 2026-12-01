@@ -75,7 +75,13 @@ int i = 0;
 Timer log_timer(Timer::TimerType::Millis);
 Timer sampling_timer(Timer::TimerType::Millis);
 Timer temp_timer(Timer::TimerType::Millis);
-float h_d = HEIGHT_MAX, phi_d = 0;
+// Standing height that the inverse kinematics maps to theta_hips = 0, i.e.
+// the level pose LH 90 deg / RH 85 deg. HEIGHT_MAX (0.20 m) would drive the
+// hip servos onto their mechanical limits.
+float h_d = 0.0866f, phi_d = 0;
+// Equilibrium-angle trim: shifts the pitch reference so the robot balances
+// upright instead of holding a lean. Set it from 'diag' (see below).
+float theta_trim = 0.0f;  // rad
 float v_d = 0, dpsi_d = 0;
 bool serial_run_enabled = false;
 bool compute_only_enabled = false;
@@ -93,6 +99,7 @@ void updateWiFiControl();
 
 void printSerialControlHelp() {
   Serial0.println("Commands: run, stop, reset, h <0.07..0.20>, v <-1..1>, yaw <-1..1>");
+  Serial0.println("          trim <deg>, trim+, trim-   (pitch reference offset)");
   Serial0.println("          status, diag, diag on/off, control on/off, help");
 }
 
@@ -131,9 +138,10 @@ void handleSerialControlCommand(String command) {
     diagnostic_output_enabled = false;
     Serial0.println("[DIAG] continuous output OFF");
   } else if (command.equalsIgnoreCase("status")) {
-    Serial0.printf("run=%s compute_only=%s h=%.3f m v=%.3f m/s yaw=%.3f rad/s\n",
+    Serial0.printf("run=%s compute_only=%s h=%.3f m v=%.3f m/s yaw=%.3f rad/s trim=%+.2f deg\n",
                    serial_run_enabled ? "ON" : "OFF",
-                   compute_only_enabled ? "ON" : "OFF", h_d, v_d, dpsi_d);
+                   compute_only_enabled ? "ON" : "OFF", h_d, v_d, dpsi_d,
+                   theta_trim * 180.0f / M_PI);
   } else if (command.equalsIgnoreCase("help") || command == "?") {
     printSerialControlHelp();
   } else {
@@ -144,6 +152,15 @@ void handleSerialControlCommand(String command) {
     } else if (sscanf(command.c_str(), "v %f", &value) == 1) {
       v_d = constrain(value, -VEL_MAX, VEL_MAX);
       Serial0.printf("[CONTROL] velocity=%.3f m/s\n", v_d);
+    } else if (sscanf(command.c_str(), "trim %f", &value) == 1) {
+      theta_trim = constrain(value, -10.0f, 10.0f) * M_PI / 180.0f;
+      Serial0.printf("[CONTROL] trim=%+.2f deg\n", theta_trim * 180.0f / M_PI);
+    } else if (command.equalsIgnoreCase("trim+")) {
+      theta_trim = constrain(theta_trim + 0.1f * M_PI / 180.0f, -10.0f * M_PI / 180.0f, 10.0f * M_PI / 180.0f);
+      Serial0.printf("[CONTROL] trim=%+.2f deg\n", theta_trim * 180.0f / M_PI);
+    } else if (command.equalsIgnoreCase("trim-")) {
+      theta_trim = constrain(theta_trim - 0.1f * M_PI / 180.0f, -10.0f * M_PI / 180.0f, 10.0f * M_PI / 180.0f);
+      Serial0.printf("[CONTROL] trim=%+.2f deg\n", theta_trim * 180.0f / M_PI);
     } else if (sscanf(command.c_str(), "yaw %f", &value) == 1) {
       dpsi_d = constrain(value, -YAW_MAX, YAW_MAX);
       Serial0.printf("[CONTROL] yaw rate=%.3f rad/s\n", dpsi_d);
@@ -419,6 +436,10 @@ void setup() {
   if (!HR_controller.begin()) {
     Serial.println("[ERROR] Failed to initialize LU9685 I2C bus");
   }
+  // Power-up pose: drive the hip servos to their centre (theta_hips = 0)
+  // so the legs sit in a known position. Nothing else moves them until RUN.
+  delay(300);  // let the LU9685 finish powering up before the first write
+  HR_controller.controlHipServos(Eigen::Vector2f::Zero());
 
   // IMU（MPU6050）初始化
   if (!MPU6050.begin()) {
@@ -583,6 +604,7 @@ void loop() {
       Pol.setHR(h_d, phi_d);
       Pol.calculate_com_and_inertia();  // 这里theta_hips也是用逆运动学计算的。
       Pol.get_theta_eq(x_d(0));         // update desired pitch angle with equilibrium point
+      x_d(0) += theta_trim;             // operator trim offset
 
       //// compute VYB controller gain ////
       VYB_controller.computeGainK(h_d);
@@ -657,6 +679,7 @@ void loop() {
       Pol.setHR(h_d, phi_d);
       Pol.calculate_com_and_inertia();
       Pol.get_theta_eq(x_d(0));
+      x_d(0) += theta_trim;
 
       Pol.setState(x);
       Pol.setInput(u);

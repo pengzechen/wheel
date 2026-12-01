@@ -33,13 +33,15 @@ public:
   }
 
 private:
-  // 伺服角度范围
-  const int LH_SERVO_MIN = 88;
-  const int LH_SERVO_MAX = 171;
-  const int LH_SERVO_C = 101;
+  // 伺服角度范围（实机测量，从车尾往车头看）
+  //   左：最低 55° → 最高 105°，中位 90°
+  //   右：最低 120° → 最高 70°，中位 85°
+  const int LH_SERVO_MIN = 55;
+  const int LH_SERVO_MAX = 105;
+  const int LH_SERVO_C = 90;
 
-  const int RH_SERVO_MIN = 15;
-  const int RH_SERVO_MAX = 98;
+  const int RH_SERVO_MIN = 70;
+  const int RH_SERVO_MAX = 120;
   const int RH_SERVO_C = 85;
 
   bool writeServoAngle(uint8_t channel, uint8_t angle) {
